@@ -91,3 +91,16 @@ func TestRenderReviewHTMLEscapesError(t *testing.T) {
 		t.Fatalf("error was not escaped: %s", page)
 	}
 }
+
+func TestRenderReviewHTMLIncludesDoubleSubmitLock(t *testing.T) {
+	page := renderReviewHTML(map[string]interface{}{
+		"found":        true,
+		"can_proceed":  true,
+		"proceed_path": "/payment/eps/p1/tx/proceed",
+	})
+	for _, want := range []string{`id="proceed-form"`, `id="proceed-btn"`, `b.disabled=true`, `Opening...`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing double-submit lock token %q in %s", want, page)
+		}
+	}
+}

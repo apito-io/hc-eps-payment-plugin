@@ -92,22 +92,21 @@ func (c *epsClient) Initialize(ctx context.Context, args map[string]string) (eps
 	if err := c.cfg.ready(); err != nil {
 		return epsInitResult{}, err
 	}
-	token, err := c.tokenFor(ctx)
-	if err != nil {
-		return epsInitResult{}, err
-	}
 	merchantTxn := args["merchant_transaction_id"]
 	amount, _ := parseAmount(args["total_amount"])
 	if merchantTxn == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
 		return epsInitResult{}, fmt.Errorf("EPS initialize failed")
 	}
-	// Empty customer fields make sandbox Success stick as Cancel.
+	name, email, phone, address, err := resolveEPSCustomer(c.cfg.Sandbox, args)
+	if err != nil {
+		return epsInitResult{}, err
+	}
+	token, err := c.tokenFor(ctx)
+	if err != nil {
+		return epsInitResult{}, err
+	}
 	// ProductList makes InitializeEPS return a generic 500, so keep the
 	// customer block and leave the product list off.
-	name := first(args["customer_name"], "EPS Test")
-	email := first(args["customer_email"], "test@udbhabon.com")
-	phone := first(args["customer_phone"], "01700000000")
-	address := first(args["customer_address"], "House 1, Road 1")
 	city := first(args["customer_city"], "Dhaka")
 	state := first(args["customer_state"], "Dhaka")
 	postcode := first(args["customer_postcode"], "1200")
@@ -303,4 +302,34 @@ func first(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func resolveEPSCustomer(sandbox bool, args map[string]string) (name, email, phone, address string, err error) {
+	name = strings.TrimSpace(args["customer_name"])
+	email = strings.TrimSpace(args["customer_email"])
+	phone = strings.TrimSpace(args["customer_phone"])
+	address = strings.TrimSpace(args["customer_address"])
+	if sandbox {
+		// Empty customer fields make sandbox Success stick as Cancel.
+		return first(name, "EPS Test"),
+			first(email, "test@udbhabon.com"),
+			first(phone, "01700000000"),
+			first(address, "House 1, Road 1"),
+			nil
+	}
+	if name == "" || email == "" || phone == "" || address == "" ||
+		isDummyCustomerValue(name) || isDummyCustomerValue(email) ||
+		isDummyCustomerValue(phone) || isDummyCustomerValue(address) {
+		return "", "", "", "", fmt.Errorf("EPS initialize failed: customer name, email, phone, and address are required in production")
+	}
+	return name, email, phone, address, nil
+}
+
+func isDummyCustomerValue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "eps test", "test user", "test@udbhabon.com", "test@example.com", "01700000000", "house 1, road 1":
+		return true
+	default:
+		return false
+	}
 }

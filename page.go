@@ -33,6 +33,7 @@ dd{margin:0;font-weight:650}
 .ref{font-family:ui-monospace,monospace;font-weight:600;font-size:.92rem;word-break:break-all}
 .err{margin-top:1rem;color:#c62828}
 button{width:100%;margin-top:1.35rem;padding:.95rem 1rem;border:0;border-radius:12px;background:#0f8a45;color:#fff;font:inherit;font-weight:650;cursor:pointer}
+button:disabled{opacity:.65;cursor:not-allowed}
 .fine{margin:.75rem 0 0;color:#6b7a88;font-size:.82rem;line-height:1.45}
 </style>
 </head>
@@ -67,9 +68,23 @@ button{width:100%;margin-top:1.35rem;padding:.95rem 1rem;border:0;border-radius:
 </dl>
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
 {{if .CanProceed}}
-<form method="post" action="{{.ProceedPath}}">
-<button type="submit">{{.Button}}</button>
+<form id="proceed-form" method="post" action="{{.ProceedPath}}">
+<button id="proceed-btn" type="submit">{{.Button}}</button>
 </form>
+<script>
+(function(){
+  var f=document.getElementById('proceed-form');
+  var b=document.getElementById('proceed-btn');
+  if(!f||!b){return;}
+  var busy=false;
+  f.addEventListener('submit',function(e){
+    if(busy){e.preventDefault();return;}
+    busy=true;
+    b.disabled=true;
+    b.textContent='Opening...';
+  });
+})();
+</script>
 {{end}}
 {{if .SellerLines}}<p class="fine">{{.SellerLines}}</p>{{end}}
 <p class="fine">{{.Fine}}</p>

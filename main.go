@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	plugin := sdk.Init("hc-eps-payment-plugin", "0.1.1", "")
+	plugin := sdk.Init("hc-eps-payment-plugin", "0.1.2", "")
 	plugin.RegisterMutation("epsInitialize",
 		sdk.FieldWithArgs("String", "Start an EPS hosted checkout", map[string]interface{}{
 			"merchant_transaction_id": sdk.StringArg("Merchant transaction id"),
@@ -20,6 +20,16 @@ func main() {
 			"success_url":             sdk.StringArg("Success return"),
 			"fail_url":                sdk.StringArg("Fail return"),
 			"cancel_url":              sdk.StringArg("Cancel return"),
+			"customer_name":           sdk.StringArg("Customer name"),
+			"customer_email":          sdk.StringArg("Customer email"),
+			"customer_phone":          sdk.StringArg("Customer phone"),
+			"customer_address":        sdk.StringArg("Customer address"),
+			"customer_city":           sdk.StringArg("Customer city"),
+			"customer_state":          sdk.StringArg("Customer state"),
+			"customer_postcode":       sdk.StringArg("Customer postcode"),
+			"customer_country":        sdk.StringArg("Customer country"),
+			"product_name":            sdk.StringArg("Product name"),
+			"value_a":                 sdk.StringArg("Custom reference value A"),
 		}),
 		initializeResolver,
 	)

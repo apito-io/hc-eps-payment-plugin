@@ -171,6 +171,70 @@ func TestEPSVerifyRejectsMissingMerchantTransactionBeforeNetwork(t *testing.T) {
 	}
 }
 
+func TestEPSInitializeProductionRejectsMissingOrTestCustomerBeforeNetwork(t *testing.T) {
+	client := newEPSClient(epsConfig{
+		Username: "u", Password: "p", HashKey: "h",
+		MerchantID: "m", StoreID: "s", Enabled: true, Sandbox: false,
+	})
+	client.http = failDoer{}
+
+	cases := []map[string]string{
+		{"merchant_transaction_id": "m1", "total_amount": "100"},
+		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "karim@shop.com", "customer_phone": "01711112222"},
+		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "EPS Test", "customer_email": "karim@shop.com", "customer_phone": "01711112222", "customer_address": "Dhaka"},
+		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "test@udbhabon.com", "customer_phone": "01711112222", "customer_address": "Dhaka"},
+		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "karim@shop.com", "customer_phone": "01700000000", "customer_address": "Dhaka"},
+		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "karim@shop.com", "customer_phone": "01711112222", "customer_address": "House 1, Road 1"},
+	}
+	for i, args := range cases {
+		if _, err := client.Initialize(context.Background(), args); err == nil {
+			t.Fatalf("case %d: production initialize must reject missing/dummy customer", i)
+		}
+	}
+}
+
+func TestEPSInitializeProductionSendsRealCustomerFields(t *testing.T) {
+	var sent map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(r.URL.Path, "GetToken") {
+			_, _ = w.Write([]byte(`{"token":"jwt-1","expireDate":"2099-01-01T00:00:00Z"}`))
+			return
+		}
+		_ = json.Unmarshal(body, &sent)
+		_, _ = w.Write([]byte(`{"RedirectURL":"https://pay.eps.com.bd/go","TransactionId":"EPS-1"}`))
+	}))
+	defer srv.Close()
+
+	client := newEPSClient(epsConfig{
+		Username: "u", Password: "p", HashKey: "h",
+		MerchantID: "m", StoreID: "s", Enabled: true, TransactionTypeID: 1, Sandbox: false,
+	})
+	client.http = rewriteDoer{base: srv.URL, next: srv.Client()}
+
+	res, err := client.Initialize(context.Background(), map[string]string{
+		"merchant_transaction_id": "m-real-1",
+		"total_amount":            "250.00",
+		"success_url":             "https://api.example/s",
+		"fail_url":                "https://api.example/f",
+		"cancel_url":              "https://api.example/c",
+		"customer_name":           "Karim Store",
+		"customer_email":          "karim@store.bd",
+		"customer_phone":          "+8801712345678",
+		"customer_address":        "22 Mirpur Rd",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RedirectURL != "https://pay.eps.com.bd/go" {
+		t.Fatalf("unexpected res=%+v", res)
+	}
+	if sent["customerName"] != "Karim Store" || sent["customerEmail"] != "karim@store.bd" ||
+		sent["customerPhone"] != "+8801712345678" || sent["customerAddress"] != "22 Mirpur Rd" {
+		t.Fatalf("sent customer fields mismatch: %#v", sent)
+	}
+}
+
 type rewriteDoer struct {
 	base string
 	next epsDoer
