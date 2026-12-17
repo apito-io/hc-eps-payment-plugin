@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCancelRepliesNotSupported(t *testing.T) {
@@ -142,6 +143,56 @@ func TestEPSVerifyLowercaseAmount(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "SUCCESS" || got.Amount != 1000.5 || got.MerchantTransactionID != "m2" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestEPSVerifyRetriesHTTPFailureThenSucceeds(t *testing.T) {
+	prev := epsVerifyWait
+	epsVerifyWait = func(int) time.Duration { return 0 }
+	t.Cleanup(func() { epsVerifyWait = prev })
+
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "GetToken") {
+			_, _ = w.Write([]byte(`{"token":"jwt-1","expireDate":"2099-01-01T00:00:00Z"}`))
+			return
+		}
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"Status":"Success","TotalAmount":"2000.00","MerchantTransactionId":"paid-1"}`))
+	}))
+	defer srv.Close()
+	client := newEPSClient(epsConfig{Username: "u", Password: "p", HashKey: "h", MerchantID: "m", StoreID: "s", Enabled: true, TransactionTypeID: 1})
+	client.http = rewriteDoer{base: srv.URL, next: srv.Client()}
+	got, err := client.Verify(context.Background(), "paid-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || got.Status != "Success" || got.Amount != 2000 {
+		t.Fatalf("calls=%d got=%+v", calls, got)
+	}
+}
+
+func TestEPSVerifyAcceptsSuccessWithErrorMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "GetToken") {
+			_, _ = w.Write([]byte(`{"token":"jwt-1","expireDate":"2099-01-01T00:00:00Z"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"Status":"Success","ErrorMessage":"settled","TotalAmount":"2000.00","MerchantTransactionId":"paid-2"}`))
+	}))
+	defer srv.Close()
+	client := newEPSClient(epsConfig{Username: "u", Password: "p", HashKey: "h", MerchantID: "m", StoreID: "s", Enabled: true, TransactionTypeID: 1})
+	client.http = rewriteDoer{base: srv.URL, next: srv.Client()}
+	got, err := client.Verify(context.Background(), "paid-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "Success" || got.Amount != 2000 || got.ErrorMessage != "settled" {
 		t.Fatalf("%+v", got)
 	}
 }

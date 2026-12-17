@@ -12,7 +12,7 @@ plugin:
   role: ""
   enable: true
   debug: false
-  version: "0.1.2"
+  version: "0.1.3"
   author: "Apito"
   repository_url: "https://github.com/apito-io/hc-eps-payment-plugin"
   branch: ""

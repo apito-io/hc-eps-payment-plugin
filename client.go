@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -158,13 +160,67 @@ func (c *epsClient) Initialize(ctx context.Context, args map[string]string) (eps
 	}, nil
 }
 
+const epsVerifyAttempts = 3
+
+// epsVerifyWait is the pause after a failed attempt. Attempt 1 waits 400ms, later attempts wait 1200ms.
+var epsVerifyWait = func(failedAttempt int) time.Duration {
+	if failedAttempt <= 1 {
+		return 400 * time.Millisecond
+	}
+	return 1200 * time.Millisecond
+}
+
+type epsStatusError struct {
+	HTTP      int
+	EPSStatus string
+	Reason    string
+	Retry     bool
+}
+
+func (e *epsStatusError) Error() string {
+	status := strings.TrimSpace(e.EPSStatus)
+	if status == "" {
+		status = "-"
+	}
+	return fmt.Sprintf("EPS status failed http=%d eps_status=%s", e.HTTP, status)
+}
+
 func (c *epsClient) Verify(ctx context.Context, merchantTxn string) (epsVerifyResult, error) {
 	if err := c.cfg.ready(); err != nil {
 		return epsVerifyResult{}, err
 	}
-	if strings.TrimSpace(merchantTxn) == "" {
-		return epsVerifyResult{}, fmt.Errorf("EPS status failed")
+	merchantTxn = strings.TrimSpace(merchantTxn)
+	if merchantTxn == "" {
+		return epsVerifyResult{}, &epsStatusError{Reason: "missing reference"}
 	}
+	var last error
+	for attempt := 1; attempt <= epsVerifyAttempts; attempt++ {
+		result, err := c.verifyOnce(ctx, merchantTxn)
+		if err == nil {
+			return result, nil
+		}
+		last = err
+		httpStatus, epsStatus, reason, retry := classifyVerifyError(err)
+		log.Printf("[eps] verify failed ref=%s attempt=%d http=%d eps_status=%s error=%s", merchantTxn, attempt, httpStatus, dashIfEmpty(epsStatus), reason)
+		if !retry || attempt == epsVerifyAttempts {
+			return epsVerifyResult{}, err
+		}
+		wait := epsVerifyWait(attempt)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return epsVerifyResult{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if last == nil {
+		last = &epsStatusError{Reason: "status check failed"}
+	}
+	return epsVerifyResult{}, last
+}
+
+func (c *epsClient) verifyOnce(ctx context.Context, merchantTxn string) (epsVerifyResult, error) {
 	token, err := c.tokenFor(ctx)
 	if err != nil {
 		return epsVerifyResult{}, err
@@ -174,37 +230,81 @@ func (c *epsClient) Verify(ctx context.Context, merchantTxn string) (epsVerifyRe
 	endpoint := c.cfg.endpoints().verify + "?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return epsVerifyResult{}, err
+		return epsVerifyResult{}, &epsStatusError{Reason: "request"}
 	}
 	req.Header.Set("x-hash", epsHash(merchantTxn, c.cfg.HashKey))
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return epsVerifyResult{}, fmt.Errorf("EPS status failed")
+		return epsVerifyResult{}, &epsStatusError{Reason: "network", Retry: true}
 	}
 	defer resp.Body.Close()
 	rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusUnauthorized {
+		c.mu.Lock()
+		c.token = ""
+		c.exp = time.Time{}
+		c.mu.Unlock()
+	}
 	if resp.StatusCode >= 300 {
-		return epsVerifyResult{}, fmt.Errorf("EPS status failed")
+		return epsVerifyResult{}, &epsStatusError{HTTP: resp.StatusCode, Reason: "http status", Retry: true}
 	}
 	var payload map[string]interface{}
 	if err := json.Unmarshal(rawBody, &payload); err != nil {
-		return epsVerifyResult{}, fmt.Errorf("EPS status failed")
+		return epsVerifyResult{}, &epsStatusError{HTTP: resp.StatusCode, Reason: "invalid json", Retry: true}
 	}
-	if msg := first(str(payload, "ErrorMessage"), str(payload, "errorMessage")); msg != "" {
-		return epsVerifyResult{}, fmt.Errorf("EPS status failed")
-	}
+	status := first(str(payload, "Status"), str(payload, "status"))
+	msg := first(str(payload, "ErrorMessage"), str(payload, "errorMessage"))
 	amount, _ := parseAmount(first(str(payload, "TotalAmount"), str(payload, "totalAmount")))
-	return epsVerifyResult{
-		Status:                first(str(payload, "Status"), str(payload, "status")),
+	result := epsVerifyResult{
+		Status:                status,
 		Amount:                amount,
 		Currency:              first(str(payload, "Currency"), str(payload, "currency")),
 		MerchantTransactionID: first(str(payload, "MerchantTransactionId"), str(payload, "merchantTransactionId"), merchantTxn),
 		EPSTransactionID:      first(str(payload, "EPSTransactionId"), str(payload, "EpsTransactionId"), str(payload, "epsTransactionId")),
 		FinancialEntity:       first(str(payload, "FinancialEntity"), str(payload, "financialEntity")),
 		TransactionDate:       first(str(payload, "TransactionDate"), str(payload, "transactionDate")),
-		ErrorMessage:          first(str(payload, "ErrorMessage"), str(payload, "errorMessage")),
-	}, nil
+		ErrorMessage:          msg,
+	}
+	if clearEPSStatus(status) {
+		return result, nil
+	}
+	if msg != "" {
+		return epsVerifyResult{}, &epsStatusError{HTTP: resp.StatusCode, EPSStatus: status, Reason: "error message"}
+	}
+	if status != "" {
+		return result, nil
+	}
+	return epsVerifyResult{}, &epsStatusError{HTTP: resp.StatusCode, Reason: "missing status"}
+}
+
+func classifyVerifyError(err error) (httpStatus int, epsStatus, reason string, retry bool) {
+	var status *epsStatusError
+	if errors.As(err, &status) && status != nil {
+		reason = status.Reason
+		if reason == "" {
+			reason = "status check failed"
+		}
+		return status.HTTP, status.EPSStatus, reason, status.Retry
+	}
+	return 0, "", "status check failed", false
+}
+
+func clearEPSStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "success", "successful", "failed", "fail", "failure", "pending":
+		return true
+	default:
+		return false
+	}
+}
+
+func dashIfEmpty(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "-"
+	}
+	return value
 }
 
 func (c *epsClient) tokenFor(ctx context.Context) (string, error) {
