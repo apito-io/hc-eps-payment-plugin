@@ -412,7 +412,7 @@ func resolveEPSCustomer(sandbox bool, args map[string]string) (name, email, phon
 	if sandbox {
 		// Empty customer fields make sandbox Success stick as Cancel.
 		return first(name, "EPS Test"),
-			first(email, "test@udbhabon.com"),
+			first(email, "test@example.com"),
 			first(phone, "01700000000"),
 			first(address, "House 1, Road 1"),
 			nil
@@ -427,7 +427,7 @@ func resolveEPSCustomer(sandbox bool, args map[string]string) (name, email, phon
 
 func isDummyCustomerValue(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "eps test", "test user", "test@udbhabon.com", "test@example.com", "01700000000", "house 1, road 1":
+	case "eps test", "test user", "test@example.com", "01700000000", "house 1, road 1":
 		return true
 	default:
 		return false

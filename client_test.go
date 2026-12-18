@@ -233,7 +233,7 @@ func TestEPSInitializeProductionRejectsMissingOrTestCustomerBeforeNetwork(t *tes
 		{"merchant_transaction_id": "m1", "total_amount": "100"},
 		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "karim@shop.com", "customer_phone": "01711112222"},
 		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "EPS Test", "customer_email": "karim@shop.com", "customer_phone": "01711112222", "customer_address": "Dhaka"},
-		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "test@udbhabon.com", "customer_phone": "01711112222", "customer_address": "Dhaka"},
+		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "test@example.com", "customer_phone": "01711112222", "customer_address": "Dhaka"},
 		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "karim@shop.com", "customer_phone": "01700000000", "customer_address": "Dhaka"},
 		{"merchant_transaction_id": "m1", "total_amount": "100", "customer_name": "Karim", "customer_email": "karim@shop.com", "customer_phone": "01711112222", "customer_address": "House 1, Road 1"},
 	}
