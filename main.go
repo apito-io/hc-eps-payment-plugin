@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	plugin := sdk.Init("hc-eps-payment-plugin", "0.1.3", "")
+	plugin := sdk.Init("hc-eps-payment-plugin", "0.1.5", "")
 	plugin.RegisterMutation("epsInitialize",
 		sdk.FieldWithArgs("String", "Start an EPS hosted checkout", map[string]interface{}{
 			"merchant_transaction_id": sdk.StringArg("Merchant transaction id"),
